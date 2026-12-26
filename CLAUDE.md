@@ -17,9 +17,11 @@ one user. Not a product; no distribution/notarization concerns.
    for subscription windows: `limits[]` (session / weekly_all / weekly_scoped), each with
    `percent`, `severity`, `resets_at`, `scope.model`. **Render `limits[]` data-driven** —
    don't hardcode window kinds; new ones should just appear.
-2. **ccusage** (`zsh -lc 'ccusage blocks --active --json'`) — detail only (tokens, burn
+2. **ccusage** (`zsh -lc 'ccusage blocks --json'`, `CLAUDE_CONFIG_DIR` = a folder of links to recent
+   transcripts) — detail only (tokens, burn
    rate, projection). Its `$` is API-equivalent pricing, NOT the plan bill. Best-effort:
-   the app must still work if ccusage is missing.
+   the app must still work if ccusage is missing. **Never run it over the whole store**: 18.x read 80-128 GB
+   of disk a run (TLS-0-302). It has its own 30 min cadence and never blocks the usage refresh.
 3. **Token refresh** — `CLIRefresher` runs `claude plugin list` (the absolute path `CLILocator`
    finds, else `zsh -lc 'claude plugin list'`) when the token is
    within 10 min of `expiresAt` or a call returns 401, so the CLI refreshes and writes back

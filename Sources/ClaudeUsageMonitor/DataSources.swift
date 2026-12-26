@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // MARK: - Keychain (reuses the proven `security` CLI path)
 
@@ -129,18 +130,93 @@ enum ProfileAPI {
 
 // MARK: - ccusage (detail layer)
 
-enum CCUsageSource {
-    /// Runs through a login shell so the GUI app resolves the same PATH as the
-    /// terminal (ccusage + node live in /opt/homebrew/bin). stdout is clean JSON;
-    /// ccusage's informational lines go to stderr and are discarded.
-    static func fetch() async throws -> CCUsage.Block? {
-        let out = try await Task.detached {
-            try Shell.run("/bin/zsh", ["-lc", "ccusage blocks --active --json"])
-        }.value
-        guard let data = out.data(using: .utf8), !data.isEmpty else {
-            throw AppError.ccusage("no output")
+/// Runs ccusage over a bounded window of transcripts (`CCUsageWindow`) and returns the active block.
+struct CCUsageSource: Sendable {
+    typealias Runner = @Sendable (_ configDir: URL, _ timeout: TimeInterval) async -> ProcessGroupRunner.Outcome
+
+    /// `block` is nil when ccusage ran and there is no active block; a failure throws instead.
+    struct Report: Sendable {
+        let block: CCUsage.Block?
+        let files: Int
+        let bytes: Int
+        /// False when no idle gap fixed the block boundaries, so the block's start may differ from a full scan's.
+        let anchored: Bool
+    }
+
+    /// For the whole refresh, both window attempts included.
+    static let defaultTimeout: TimeInterval = 60
+
+    var root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
+    var cache = URL.cachesDirectory.appendingPathComponent("codes.bryant.ClaudeUsageMonitor", isDirectory: true)
+    var timeout = CCUsageSource.defaultTimeout
+    var maxBytes = CCUsageWindow.maxInputBytes
+    var runner: Runner = CCUsageSource.loginShellRunner
+
+    private static let log = Logger(subsystem: "codes.bryant.ClaudeUsageMonitor", category: "ccusage")
+
+    /// Through a login shell, so the GUI app gets the terminal's PATH (ccusage and node live in /opt/homebrew/bin).
+    /// No `--active`: the idle-gap blocks are needed to check the window.
+    static let loginShellRunner: Runner = { configDir, timeout in
+        var env = ProcessInfo.processInfo.environment
+        env["CLAUDE_CONFIG_DIR"] = configDir.path
+        return await ProcessGroupRunner.run("/bin/zsh", ["-lc", "ccusage blocks --json"],
+                                            environment: env, timeout: timeout)
+    }
+
+    func fetch(now: Date = Date()) async throws -> Report {
+        CCUsageWindow.sweepStale(cache: cache, now: now)
+        let clock = ContinuousClock(), began = clock.now
+        var best: Report?
+        var bytesUsed = 0
+
+        for days in CCUsageWindow.daySteps {
+            let window = try CCUsageWindow.select(
+                root: root, since: now.addingTimeInterval(-Double(days) * 86_400), maxBytes: maxBytes)
+            if best != nil, !window.isWhole || bytesUsed + window.bytes > maxBytes { break }
+            bytesUsed += window.bytes
+
+            let report: Report
+            do {
+                let left = timeout - Self.seconds(clock.now - began)
+                report = try await run(window, timeout: left)
+            } catch {
+                Self.log.error("failed over \(window.files.count, privacy: .public) files: \(error.localizedDescription, privacy: .public)")
+                if let best { return best }   // a wider look failed; the narrow answer still stands
+                throw error
+            }
+            Self.log.info("""
+                \(days, privacy: .public)d window: \(report.files, privacy: .public) files, \
+                \(report.bytes / 1_000_000, privacy: .public) MB, anchored \(report.anchored, privacy: .public), \
+                \(Self.seconds(clock.now - began), privacy: .public)s
+                """)
+            best = report
+            if report.anchored || !window.isWhole { break }
         }
-        return try JSON.decoder.decode(CCUsage.self, from: data).active
+        guard let best else { throw AppError.ccusage("no window") }
+        return best
+    }
+
+    private func run(_ window: CCUsageWindow, timeout: TimeInterval) async throws -> Report {
+        // Nothing written in the window means no active block; there is nothing to start ccusage for.
+        guard !window.files.isEmpty else { return Report(block: nil, files: 0, bytes: 0, anchored: true) }
+        guard timeout > 0 else { throw AppError.ccusage("timed out") }
+        let configDir = try window.link(root: root, cache: cache)
+        defer { CCUsageWindow.remove(configDir) }
+
+        switch await runner(configDir, timeout) {
+        case .timedOut: throw AppError.ccusage("timed out")
+        case .launchFailed(let code): throw AppError.ccusage("could not start (errno \(code))")
+        case .exited(let code, _) where code != 0: throw AppError.ccusage("exit \(code)")
+        case .exited(_, let out):
+            guard !out.isEmpty else { throw AppError.ccusage("no output") }
+            let usage = try JSON.decoder.decode(CCUsage.self, from: out)
+            return Report(block: usage.active, files: window.files.count, bytes: window.bytes,
+                          anchored: window.isAnchored(by: usage.blocks))
+        }
+    }
+
+    private static func seconds(_ d: Duration) -> TimeInterval {
+        Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
     }
 }
 

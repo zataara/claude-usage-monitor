@@ -1,17 +1,20 @@
 import Foundation
 import ServiceManagement
 
-/// Thin wrapper over SMAppService for "launch at login". Best-effort: registration
-/// sticks reliably only when the app runs from a stable path (e.g. /Applications).
+/// Removes the "launch at login" item earlier versions registered through SMAppService.
+///
+/// The LaunchAgent (docs/status.md, Auto-start) is the one mechanism that starts the app at login; with both enabled
+/// two copies started together. Nothing registers this item any more. Run once, from the installed app:
+/// `ClaudeUsageMonitor --unregister-login-item`.
 enum LoginItem {
-    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
-
-    static func set(_ on: Bool) {
-        do {
-            if on { try SMAppService.mainApp.register() }
-            else { try SMAppService.mainApp.unregister() }
-        } catch {
-            NSLog("LoginItem toggle failed: \(error.localizedDescription)")
+    static func unregisterAndExit() -> Never {
+        let service = SMAppService.mainApp
+        if service.status == .enabled || service.status == .requiresApproval {
+            do { try service.unregister() } catch { print("✗ unregister: \(error.localizedDescription)") }
         }
+        let gone = service.status == .notRegistered || service.status == .notFound
+        print(gone ? "✓ login item: not registered"
+                   : "✗ login item: still registered; remove it in System Settings > General > Login Items")
+        exit(gone ? 0 : 1)
     }
 }

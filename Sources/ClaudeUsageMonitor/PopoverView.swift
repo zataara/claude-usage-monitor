@@ -38,7 +38,7 @@ struct PopoverView: View {
             }
 
             Divider().overlay(p.hairline)
-            SessionDetail(block: store.block, palette: p)
+            SessionDetail(block: store.block, error: store.detailError, palette: p)
 
             Divider().overlay(p.hairline)
             footer
@@ -100,12 +100,11 @@ struct PopoverView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            LaunchAtLoginToggle()
-            Spacer()
             Stepper("every \(store.intervalMinutes)m",
                     value: $store.intervalMinutes, in: 1...60)
                 .font(.caption2)
                 .fixedSize()
+            Spacer()
             Button("Quit") { NSApp.terminate(nil) }
                 .buttonStyle(.borderless)
                 .font(.caption)
@@ -187,6 +186,7 @@ struct OverageRow: View {
 
 struct SessionDetail: View {
     let block: CCUsage.Block?
+    let error: String?
     let palette: Palette
 
     var body: some View {
@@ -206,11 +206,12 @@ struct SessionDetail: View {
                     ("Block total", "\(Fmt.compactCount(b.totalTokens ?? 0)) · \(Fmt.dollars(b.costUSD ?? 0)) API-equiv"),
                     ("Projected", b.projection.map {
                         "\(Fmt.compactCount($0.totalTokens ?? 0)) · \(Fmt.dollars($0.totalCost ?? 0))" } ?? "—"),
-                    ("Block ends", b.projection?.remainingMinutes.map { "in \(Fmt.duration($0 * 60))" }
-                        ?? Fmt.resetsIn(b.endTime).replacingOccurrences(of: "resets ", with: "")),
+                    ("Block ends", Fmt.resetsIn(b.endTime).replacingOccurrences(of: "resets ", with: "")),
                 ])
             } else {
-                Text("ccusage unavailable").font(.caption).foregroundStyle(palette.subtle)
+                Text(error == nil ? "No active block" : "ccusage unavailable")
+                    .font(.caption).foregroundStyle(palette.subtle)
+                    .help(error ?? "")
             }
         }
     }
@@ -225,17 +226,5 @@ struct SessionDetail: View {
                 }
             }
         }
-    }
-}
-
-// MARK: - Launch at login
-
-struct LaunchAtLoginToggle: View {
-    @State private var on = LoginItem.isEnabled
-
-    var body: some View {
-        Toggle(isOn: $on) { Text("Launch at login").font(.caption2) }
-            .toggleStyle(.checkbox)
-            .onChange(of: on) { _, newValue in LoginItem.set(newValue) }
     }
 }
