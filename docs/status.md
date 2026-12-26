@@ -2,7 +2,7 @@
 
 _Living status doc. Update the date + "Current state" whenever you touch the repo._
 
-**Last touched:** 2026-10-31 · **Version:** 0.2.0 · **State:** working, in daily use.
+**Last touched:** 2026-12-26 · **Version:** 0.2.0 · **State:** working, in daily use.
 
 ## Current state
 
@@ -15,8 +15,9 @@ badge, all rate-limit windows, an overage/credit bar, and ccusage session detail
   keychain) → `limits[]` (session / weekly_all / weekly_scoped), each `percent` + `resets_at`.
 - Plan badge: `GET api.anthropic.com/api/oauth/profile` → `organization.plan_display_name`
   (launch, manual refresh, else ≤ every 6 h; failure keeps the last badge, never blocks usage).
-- Detail data: `ccusage blocks --active --json` (best-effort; degrades gracefully if absent).
-- Auto-refresh every 5 min (configurable in the popover) + manual refresh.
+- Detail data: `ccusage blocks --json` over the last 2 (or 4) days of transcripts (best-effort; degrades
+  gracefully if absent). Every 30 min and on a manual refresh; 60 s timeout; the last good block stays on failure.
+- Usage auto-refresh every 5 min (configurable in the popover) + manual refresh. It never waits for ccusage.
 
 ## Run / verify
 
@@ -37,7 +38,7 @@ green, the app works; any UI oddity is cosmetic.
 ## Auto-start
 
 Installed copy lives at `/Applications/ClaudeUsageMonitor.app`. A user LaunchAgent starts it
-at every login:
+at every login. It is the only launch-at-login mechanism (TLS-0-302), and only one copy can run:
 
 - `~/Library/LaunchAgents/codes.bryant.ClaudeUsageMonitor.plist` (`RunAtLoad`)
 - Reload after reinstalling: `launchctl bootout gui/$(id -u)/codes.bryant.ClaudeUsageMonitor 2>/dev/null; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/codes.bryant.ClaudeUsageMonitor.plist`
@@ -54,7 +55,8 @@ then quit + relaunch (or log out/in).
 - **Token lifecycle.** The app reads the current OAuth token from the keychain each poll. If
   it's expired and Claude Code hasn't refreshed it, the usage call 401s and the popover shows
   a reauth banner (last-good values retained). Fix: open Claude Code to refresh.
-- **ccusage `$` is API-equivalent**, not the Max-plan bill. Labeled as such.
+- **ccusage `$` is API-equivalent**, not the Max-plan bill. Labeled as such. ccusage 18.0.5 also prices 1-hour cache
+  writes at the 5-minute rate, so its `$` reads low ($11.64 vs $15.81 from 20.1.4 on the same data, 2026-12-26).
 
 ## Backlog / next ideas
 

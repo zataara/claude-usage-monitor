@@ -24,7 +24,7 @@ pace** to fill them, not by how "dangerous" the level is.
 - Per-model weekly caps when present (e.g. `Weekly · Opus`)
 - Overage credit pool ($ used / cap)
 
-**Detail — token accounting** (`ccusage blocks --active --json`):
+**Detail — token accounting** (`ccusage blocks --json`, every 30 min and on a manual refresh):
 
 - Burn rate (tokens/min, $/hr), tokens in/out, cache read
 - Block total + projected total (tokens and API-equivalent $)
@@ -34,7 +34,8 @@ pace** to fill them, not by how "dangerous" the level is.
 
 The official endpoint is the source of truth for *subscription* consumption (the % that
 determines throttling and resets). ccusage parses `~/.claude/projects/**/*.jsonl` for
-fine-grained token/cost detail the official endpoint doesn't expose. Its "$" is
+fine-grained token/cost detail the official endpoint doesn't expose. The app shows it only the
+last 2 days of transcripts (4 when needed), never the whole store: see `docs/decisions.md`. Its "$" is
 **API-equivalent** pricing, not your plan bill — labeled as such.
 
 ## Requirements
@@ -55,8 +56,12 @@ Install + launch-at-login:
 
 ```sh
 cp -R ClaudeUsageMonitor.app /Applications/
-open /Applications/ClaudeUsageMonitor.app   # then toggle "Launch at login" in the popover
+open /Applications/ClaudeUsageMonitor.app
 ```
+
+A user LaunchAgent starts it at login (`docs/status.md`, Auto-start). It is the only login mechanism; a
+second copy exits by itself. `ClaudeUsageMonitor --unregister-login-item` removes the login item that
+earlier versions could register.
 
 First run triggers a one-time Keychain prompt (the app reads the Claude Code OAuth
 token to call the usage endpoint) — choose **Always Allow**. Gatekeeper: right-click →
@@ -94,10 +99,14 @@ Sources/ClaudeUsageMonitor/
   CLIRefresher.swift headless `claude plugin list` token refresh (single-flight, cooldown)
   Models.swift       Codable models + lenient ISO-8601 decoder
   Theme.swift        Claude palette (scheme-aware) + formatting
-  LoginItem.swift    SMAppService launch-at-login wrapper
+  CCUsageWindow.swift       which transcripts ccusage sees, and whether that is enough
+  ProcessGroupRunner.swift  run a command with a timeout that ends its whole process tree
+  SingleInstance.swift      one running copy (flock)
+  LoginItem.swift    removes the login item older versions registered
 Tests/ClaudeUsageMonitorTests/  Swift Testing suites (`testgate run -- swift test`)
 Resources/Info.plist LSUIElement agent app (no Dock icon)
-build.sh             SPM build → .app bundle
+build.sh             SPM build → .app bundle (arguments go to `swift build`)
+scripts/measure-io.py  disk reads, CPU and wall time per process
 ```
 
 ## Non-goals

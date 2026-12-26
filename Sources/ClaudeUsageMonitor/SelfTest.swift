@@ -73,12 +73,17 @@ enum SelfTest {
 
             // 4. ccusage (detail — non-fatal)
             do {
-                if let b = try await CCUsageSource.fetch() {
+                let began = Date()
+                let r = try await CCUsageSource().fetch()
+                print("• ccusage window: \(r.files) files, \(r.bytes / 1_000_000) MB, "
+                    + "\(String(format: "%.1f", Date().timeIntervalSince(began)))s, "
+                    + (r.anchored ? "anchored" : "unanchored (block start may differ from a full scan)"))
+                if let b = r.block {
                     print("✓ ccusage: \(Fmt.compactCount(b.totalTokens ?? 0)) tok, "
                         + "\(Fmt.dollars(b.costUSD ?? 0)) API-equiv, "
                         + "burn \(Fmt.compactCount(b.burnRate?.tokensPerMinute ?? 0))/min")
                 } else {
-                    print("• ccusage: no active block")
+                    print("✓ ccusage: no active block")
                 }
             } catch {
                 print("• ccusage unavailable: \(error.localizedDescription)")

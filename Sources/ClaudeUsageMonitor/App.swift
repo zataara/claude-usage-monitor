@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 @main
 enum Entry {
@@ -9,7 +10,24 @@ enum Entry {
         } else if let i = args.firstIndex(of: "--snapshot") {
             let path = i + 1 < args.count ? args[i + 1] : "popover.png"
             Snapshot.run(path: path)
+        } else if args.contains("--unregister-login-item") {
+            LoginItem.unregisterAndExit()
         } else {
+            runMenuBarApp()
+        }
+    }
+
+    @MainActor
+    private static func runMenuBarApp() {
+        let log = Logger(subsystem: "codes.bryant.ClaudeUsageMonitor", category: "app")
+        switch SingleInstance.acquire() {
+        case .acquired(let lock):
+            withExtendedLifetime(lock) { ClaudeUsageMonitorApp.main() }
+        case .alreadyRunning:
+            log.notice("another instance is running; exiting")
+            exit(0)
+        case .unavailable(let code):
+            log.error("instance lock unavailable (errno \(code, privacy: .public)); starting without it")
             ClaudeUsageMonitorApp.main()
         }
     }

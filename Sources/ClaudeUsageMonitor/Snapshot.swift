@@ -15,8 +15,9 @@ enum Snapshot {
         app.setActivationPolicy(.accessory)
 
         Task { @MainActor in
-            let store = Store()
+            let store = Store(autostart: false)
             await store.refresh()
+            await store.waitForDetail()
 
             // Menu-bar label preview (on a bar-like strip) to check icon/text sizing.
             let label = MenuBarLabel(store: store)

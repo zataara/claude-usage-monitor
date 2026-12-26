@@ -5,7 +5,10 @@ import Observation
 @Observable
 final class Store {
     var usage: UsageResponse?
+    /// The active ccusage block; kept on failure, cleared when ccusage reports none.
     var block: CCUsage.Block?
+    /// Why the last ccusage run failed; nil after a success.
+    var detailError: String?
     var lastRefresh: Date?
     var usageError: String?
     var isRefreshing = false
@@ -25,6 +28,22 @@ final class Store {
         }
     }
 
+    /// ccusage reads far more than an API call, so it runs less often than the usage refresh.
+    static let detailInterval: TimeInterval = 30 * 60
+    /// Timers drift: without this a tick a moment early would push the run out by a whole refresh interval.
+    static let detailTolerance: TimeInterval = 30
+    private var detailTask: Task<Void, Never>?
+    private var detailAttemptedAt: Date?
+
+    /// What the Store calls; tests replace it.
+    struct Sources: Sendable {
+        var usage: @Sendable () async throws -> UsageResponse = { try await UsageAPI.fetch() }
+        var profile: @Sendable () async throws -> Profile = { try await ProfileAPI.fetch() }
+        var detail: @Sendable () async throws -> CCUsage.Block? = { try await CCUsageSource().fetch().block }
+        var now: @Sendable () -> Date = { Date() }
+    }
+    private let sources: Sources
+
     private var timer: Timer?
     private var retryTimer: Timer?
     private static let intervalKey = "refreshIntervalMinutes"
@@ -34,7 +53,8 @@ final class Store {
     private static let retryBounds: ClosedRange<TimeInterval> = 30...300
 
     /// `autostart: false` gives tests a Store with no network fetch and no timers.
-    init(autostart: Bool = true) {
+    init(autostart: Bool = true, sources: Sources = Sources()) {
+        self.sources = sources
         let saved = UserDefaults.standard.integer(forKey: Self.intervalKey)
         intervalMinutes = saved == 0 ? 5 : saved
         guard autostart else { return }
@@ -68,16 +88,16 @@ final class Store {
 
     /// `manual` (the popover button / first launch) also refetches the plan badge;
     /// timer ticks refetch it only once it's older than `planMaxAge`.
+    /// Starts the ccusage detail when due but never waits for it: a slow run must not hold up the usage numbers.
     func refresh(manual: Bool = true) async {
+        if manual || detailIsDue { startDetail() }
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
 
-        // Fetch both sources concurrently; ccusage is best-effort (detail only).
-        async let usageResult = UsageAPI.fetch()
-        async let blockResult = try? CCUsageSource.fetch()
+        async let usageResult = sources.usage()
         let wantPlan = manual || planFetchedAt.map { Date().timeIntervalSince($0) > Self.planMaxAge } ?? true
-        async let planResult: Result<Profile, Error>? = wantPlan ? Self.fetchPlan() : nil
+        async let planResult: Result<Profile, Error>? = wantPlan ? Self.fetchPlan(sources.profile) : nil
 
         do {
             usage = try await usageResult
@@ -93,13 +113,41 @@ final class Store {
         } catch {
             usageError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
-        block = await blockResult ?? block   // keep last good block on failure
         if let r = await planResult { applyPlan(r) }
         lastRefresh = Date()
     }
 
-    private nonisolated static func fetchPlan() async -> Result<Profile, Error> {
-        do { return .success(try await ProfileAPI.fetch()) } catch { return .failure(error) }
+    private var detailIsDue: Bool {
+        guard let last = detailAttemptedAt else { return true }
+        return sources.now().timeIntervalSince(last) >= Self.detailInterval - Self.detailTolerance
+    }
+
+    /// One run at a time; a request during a run joins it. Failures count as attempts, so a broken ccusage is not
+    /// retried on every tick.
+    @discardableResult
+    private func startDetail() -> Task<Void, Never> {
+        if let running = detailTask { return running }
+        detailAttemptedAt = sources.now()
+        let task = Task {
+            do {
+                block = try await sources.detail()
+                detailError = nil
+            } catch {
+                detailError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+            detailTask = nil
+        }
+        detailTask = task
+        return task
+    }
+
+    /// Waits for the running detail refresh, if any (`--snapshot`, tests).
+    func waitForDetail() async { await detailTask?.value }
+
+    private nonisolated static func fetchPlan(
+        _ fetch: @Sendable () async throws -> Profile
+    ) async -> Result<Profile, Error> {
+        do { return .success(try await fetch()) } catch { return .failure(error) }
     }
 
     /// Plan failures never touch `usageError`: the badge is decoration, usage is the job.

@@ -134,13 +134,15 @@ struct Profile: Decodable {
     }
 }
 
-// MARK: - ccusage (npx ccusage blocks --active --json) — the rich detail layer
+// MARK: - ccusage (`ccusage blocks --json`) — the rich detail layer
 
 struct CCUsage: Decodable {
     let blocks: [Block]
 
     struct Block: Decodable {
         let isActive: Bool
+        /// An idle stretch between blocks, not usage.
+        let isGap: Bool?
         let startTime: Date?
         let endTime: Date?
         let totalTokens: Double?
@@ -168,7 +170,7 @@ struct CCUsage: Decodable {
         let remainingMinutes: Double?
     }
 
-    var active: Block? { blocks.first(where: { $0.isActive }) ?? blocks.first }
+    var active: Block? { blocks.first(where: { $0.isActive }) }
 }
 
 // MARK: - Errors

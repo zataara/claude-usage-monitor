@@ -88,3 +88,32 @@ table (`claude_team` → Team …; Team/Enterprise/Pro strings unverified) with 
 fallthrough, plus `seat_tier`. Only those plan fields are decoded — the response also holds
 account PII we never model. Fetched on launch/manual refresh, else at most every 6 h; a
 failure never touches `usageError`.
+
+## ccusage sees a window, never the whole store (TLS-0-302, 2026-12-26)
+
+`ccusage blocks` 18.0.5 opens every transcript at once to sort them, then reads them all again. On an 8.7 GB store one
+run of the app's own read **80-128 GB** from disk and took ~100 s, every 5 min. `--active`, `--recent` and `--since`
+filter only after everything is read. `CLAUDE_CONFIG_DIR` is the one input that limits it, so `CCUsageWindow` builds a
+folder of symlinks to the files modified in the last 2 days and points ccusage there.
+
+- **Rebuilt every run.** A window a few minutes old already missed new sessions.
+- **The idle-gap check.** A block starts at the first entry more than 5 h after the previous block's start or last
+  entry, so boundaries chain back through history until an idle gap resets them. The result counts as exact only if a
+  whole gap lies inside the window; otherwise the app looks once more, at 4 days. Replayed over 60 days: 2 days held a
+  gap in 99 % of hours, 4 days in all. That is why the command has no `--active`: the gaps are needed.
+- **900 MB input limit** for one refresh, newest files first; 18.x reads each byte up to twice, so under 2 GB.
+- **Not an upgrade alone:** 20.1.4 is far faster (2.7 s for everything) but still reads the whole store once, 8.4 GB and
+  growing. The window works with both.
+- **Not native Swift:** we would own ccusage's pricing, dedupe and block rules for every new model.
+
+ccusage has its own 30 min cadence and its own task: a slow run used to hold `isRefreshing` and with it the next usage
+poll. `ProcessGroupRunner` gives it a process group because `Process.terminate()` ends only the shell and leaves node
+reading. Re-measure with `scripts/measure-io.py`.
+
+## One copy, one login mechanism (TLS-0-302, 2026-12-26)
+
+The LaunchAgent and an SMAppService login item were both enabled, so login started two copies in the same second, and
+every poll ran twice. The LaunchAgent stays (the install flow already re-bootstraps it); the popover toggle is gone and
+nothing registers the login item. `SingleInstance` is an `flock`, not a look at the running apps: two copies that start
+together would each see the other. The kernel drops the lock with the process, so it cannot go stale. `--selftest` and
+`--snapshot` do not take it.
